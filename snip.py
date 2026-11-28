@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """snip: grab a screenshot with GNOME's own picker, scribble on it, paste it.
 
     snip              capture via the screenshot portal, then annotate
@@ -20,6 +20,8 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk  # noqa: E402
+
+APP_ID = "io.github.jldc.snip"  # install.sh names the .desktop file after this
 
 TOOLS = {
     # name: (rgba, on-screen width in px, blend mode)
@@ -294,7 +296,7 @@ class SnipWindow(Gtk.ApplicationWindow):
 class SnipApp(Gtk.Application):
     def __init__(self):
         super().__init__(
-            application_id="local.snip",
+            application_id=APP_ID,
             flags=Gio.ApplicationFlags.NON_UNIQUE | Gio.ApplicationFlags.HANDLES_OPEN,
         )
 
