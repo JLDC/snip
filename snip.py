@@ -6,9 +6,8 @@
 
 Keys: 1 red pen, 2 yellow marker, Shift+drag straight line, Ctrl+Z undo,
 Ctrl+C copy, Ctrl+S save, Esc close. Every mark (and undo) copies the
-result to the clipboard, and so does closing; the process then waits,
-hidden, until something else is copied (GNOME has no clipboard manager to
-keep the image after we exit).
+result to the clipboard. Closing quits; GNOME's compositor keeps the copied
+image available after we exit.
 """
 import os
 import sys
@@ -20,7 +19,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
-from gi.repository import Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk  # noqa: E402
 
 TOOLS = {
     # name: (rgba, on-screen width in px, blend mode)
@@ -31,6 +30,52 @@ TOOLS = {
 
 def rect(x, y, w, h):
     return Graphene.Rect().init(x, y, w, h)
+
+
+def rgba(r, g, b, a=1.0):
+    c = Gdk.RGBA()
+    c.red, c.green, c.blue, c.alpha = r, g, b, a
+    return c
+
+
+# Tool icons as SVG path data in a frame where the tool points straight
+# down, centred on the origin; drawn rotated 45° so the tip faces down-left.
+# Each part is (path, colour); None means the theme's text colour.
+ICONS = {
+    "pen": [
+        ("M -1.8 2.5 L -1.8 -7.2 Q -1.8 -8.5 0 -8.5 Q 1.8 -8.5 1.8 -7.2 L 1.8 2.5 Z", None),
+        ("M -1.8 3.6 L 1.8 3.6 L 0 8.5 Z", TOOLS["pen"][0]),
+    ],
+    "marker": [
+        ("M -3 0.5 L -3 -7 Q -3 -8 -2 -8 L 2 -8 Q 3 -8 3 -7 L 3 0.5 Z", None),
+        ("M -2.2 1.5 L 2.2 1.5 L 2.2 3.4 L -2.2 3.4 Z", None),
+        ("M -2.2 4.4 L 2.2 4.4 L 2.2 5.8 L -2.2 8 Z", TOOLS["marker"][0]),
+    ],
+}
+
+
+def draw_icon(snap, kind, fg, size):
+    """Draw a tool icon into a size x size box."""
+    snap.save()
+    snap.translate(Graphene.Point().init(size / 2, size / 2))
+    snap.scale(size / 18, size / 18)
+    snap.rotate(45)
+    for data, color in ICONS[kind]:
+        path = Gsk.Path.parse(data)
+        snap.append_fill(path, Gsk.FillRule.WINDING, fg if color is None else rgba(*color))
+        if color is not None:  # outline the coloured tip so yellow reads on white
+            snap.append_stroke(path, Gsk.Stroke.new(0.8), fg)
+    snap.restore()
+
+
+class ToolIcon(Gtk.Widget):
+    def __init__(self, kind, size=18):
+        super().__init__()
+        self.kind, self.size = kind, size
+        self.set_size_request(size, size)
+
+    def do_snapshot(self, snap):
+        draw_icon(snap, self.kind, self.get_color(), self.size)
 
 
 def stroke_node(base, stroke):
@@ -160,6 +205,7 @@ class SnipWindow(Gtk.ApplicationWindow):
     def __init__(self, app, path):
         super().__init__(application=app, title="snip")
         self.path = path
+        self.copied = False
         self.canvas = Canvas(Gdk.Texture.new_from_filename(path))
         # Copy after the redraw, so the stroke appears before the export runs.
         self.canvas.on_change = lambda: GLib.idle_add(lambda: self.copy() and False)
@@ -167,8 +213,8 @@ class SnipWindow(Gtk.ApplicationWindow):
 
         bar = Gtk.HeaderBar()
         self.set_titlebar(bar)
-        pen = Gtk.ToggleButton(label="Pen", active=True, tooltip_text="Red pen (1)")
-        marker = Gtk.ToggleButton(label="Marker", group=pen, tooltip_text="Yellow marker (2)")
+        pen = Gtk.ToggleButton(child=ToolIcon("pen"), active=True, tooltip_text="Red pen (1)")
+        marker = Gtk.ToggleButton(child=ToolIcon("marker"), group=pen, tooltip_text="Yellow marker (2)")
         pen.connect("toggled", lambda b: b.get_active() and self.set_tool("pen"))
         marker.connect("toggled", lambda b: b.get_active() and self.set_tool("marker"))
         self.tool_buttons = {"pen": pen, "marker": marker}
@@ -202,8 +248,11 @@ class SnipWindow(Gtk.ApplicationWindow):
         self.tool_buttons[tool].set_active(True)
 
     def copy(self):
-        # A GValue typed as GdkTexture makes GTK offer image/png to other apps.
-        self.get_clipboard().set(GObject.Value(Gdk.Texture, self.canvas.export()))
+        # Offer ready-encoded PNG bytes, so the compositor's clipboard manager
+        # can read them in one quick transfer before we exit.
+        png = self.canvas.export().save_to_png_bytes()
+        self.get_clipboard().set_content(Gdk.ContentProvider.new_for_bytes("image/png", png))
+        self.copied = True
 
     def save(self):
         root, _ = os.path.splitext(self.path)
@@ -231,18 +280,15 @@ class SnipWindow(Gtk.ApplicationWindow):
         return True
 
     def on_close(self, *_):
-        # Copy the final image, then linger hidden while we own the clipboard.
-        # The hidden window keeps the app running; destroying it lets it exit.
+        # Hide at once, but give GNOME's clipboard manager a moment to take
+        # its copy of our last image before the process exits.
         if not self.get_visible():
             return True
-        self.copy()
-        self.get_clipboard().connect("changed", self.on_clipboard_changed)
+        if not self.copied:
+            self.copy()
         self.set_visible(False)
+        GLib.timeout_add(1000, lambda: self.destroy() and False)
         return True
-
-    def on_clipboard_changed(self, clip):
-        if not clip.is_local():
-            self.destroy()
 
 
 class SnipApp(Gtk.Application):
