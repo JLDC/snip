@@ -5,9 +5,10 @@
     snip FILE.png     annotate an existing image
 
 Keys: 1 red pen, 2 yellow marker, Shift+drag straight line, Ctrl+Z undo,
-Ctrl+C copy, Ctrl+S save, Esc close. Closing copies the result to the
-clipboard; the process then waits, hidden, until something else is copied
-(GNOME has no clipboard manager to keep the image after we exit).
+Ctrl+C copy, Ctrl+S save, Esc close. Every mark (and undo) copies the
+result to the clipboard, and so does closing; the process then waits,
+hidden, until something else is copied (GNOME has no clipboard manager to
+keep the image after we exit).
 """
 import os
 import sys
@@ -77,6 +78,7 @@ class Canvas(Gtk.Widget):
         self.current = None
         self.base = compose(texture, [])
         self.tool = "pen"
+        self.on_change = None  # called after each finished stroke or undo
         self.max_scale = 1.0  # image px -> widget px cap, set from monitor scale
         self.set_cursor(Gdk.Cursor.new_from_name("crosshair"))
 
@@ -130,12 +132,18 @@ class Canvas(Gtk.Widget):
         self.base = stroke_node(self.base, self.current)
         self.current = None
         self.queue_draw()
+        self.changed()
 
     def undo(self):
         if self.strokes:
             self.strokes.pop()
             self.base = compose(self.tex, self.strokes)
             self.queue_draw()
+            self.changed()
+
+    def changed(self):
+        if self.on_change:
+            self.on_change()
 
     def export(self):
         renderer = self.get_native().get_renderer()
@@ -153,6 +161,8 @@ class SnipWindow(Gtk.ApplicationWindow):
         super().__init__(application=app, title="snip")
         self.path = path
         self.canvas = Canvas(Gdk.Texture.new_from_filename(path))
+        # Copy after the redraw, so the stroke appears before the export runs.
+        self.canvas.on_change = lambda: GLib.idle_add(lambda: self.copy() and False)
         self.set_child(self.canvas)
 
         bar = Gtk.HeaderBar()
