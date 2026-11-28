@@ -139,7 +139,13 @@ class Canvas(Gtk.Widget):
 
     def export(self):
         renderer = self.get_native().get_renderer()
-        return renderer.render_texture(self.base, rect(0, 0, self.iw, self.ih))
+        gpu = renderer.render_texture(self.base, rect(0, 0, self.iw, self.ih))
+        # Download to a plain memory texture so the clipboard copy doesn't
+        # depend on the GPU renderer staying alive.
+        dl = Gdk.TextureDownloader.new(gpu)
+        dl.set_format(Gdk.MemoryFormat.R8G8B8A8)
+        data, stride = dl.download_bytes()
+        return Gdk.MemoryTexture.new(self.iw, self.ih, Gdk.MemoryFormat.R8G8B8A8, data, stride)
 
 
 class SnipWindow(Gtk.ApplicationWindow):
@@ -216,18 +222,17 @@ class SnipWindow(Gtk.ApplicationWindow):
 
     def on_close(self, *_):
         # Copy the final image, then linger hidden while we own the clipboard.
-        app = self.get_application()
-        clip = self.get_clipboard()
+        # The hidden window keeps the app running; destroying it lets it exit.
+        if not self.get_visible():
+            return True
         self.copy()
-        app.hold()
-
-        def changed(c):
-            if not c.is_local():
-                app.release()
-
-        clip.connect("changed", changed)
+        self.get_clipboard().connect("changed", self.on_clipboard_changed)
         self.set_visible(False)
-        return True  # keep the window (and its clipboard) alive
+        return True
+
+    def on_clipboard_changed(self, clip):
+        if not clip.is_local():
+            self.destroy()
 
 
 class SnipApp(Gtk.Application):
