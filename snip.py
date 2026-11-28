@@ -1,13 +1,12 @@
 #!/usr/bin/python3
-"""snip: grab a screenshot with GNOME's own picker, scribble on it, paste it.
+"""snip: take a screenshot with GNOME's picker and draw on it.
 
-    snip              capture via the screenshot portal, then annotate
+    snip              capture via the screenshot portal and annotate
     snip FILE.png     annotate an existing image
 
 Keys: 1 red pen, 2 yellow marker, Shift+drag straight line, Ctrl+Z undo,
-Ctrl+C copy, Ctrl+S save, Esc close. Every mark (and undo) copies the
-result to the clipboard. Closing quits; GNOME's compositor keeps the copied
-image available after we exit.
+Ctrl+C copy, Ctrl+S save, Esc close. Every stroke and undo copies to the
+clipboard; GNOME's compositor keeps the image after exit.
 """
 import os
 import sys
